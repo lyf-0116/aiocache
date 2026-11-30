@@ -109,7 +109,8 @@ class BaseCache(Generic[CacheKeyType], ABC):
     :param timeout: int or float in seconds specifying maximum timeout for the operations to last.
         By default its 5. Use 0 or None if you want to disable it.
     :param ttl: int the expiration time in seconds to use as a default in all operations of
-        the backend. It can be overriden in the specific calls.
+        the backend. It can be overriden in the specific calls. Passing ``ttl=None``
+        in a call falls back to this default; use ``ttl=0`` to store without expiration.
     """
 
     NAME: str
@@ -119,7 +120,7 @@ class BaseCache(Generic[CacheKeyType], ABC):
         serializer: Optional["BaseSerializer"] = None,
         plugins: Optional[List["BasePlugin"]] = None,
         namespace: str = "",
-        key_builder: Callable[[str, str], str] = lambda k, ns: f"{ns}{k}",
+        key_builder: Callable[[str, str], str] = lambda k, ns: f"{len(ns)}:{ns}{k}" if ns else k,
         timeout: Optional[float] = 5,
         ttl: Optional[float] = None,
     ):
@@ -523,7 +524,9 @@ class BaseCache(Generic[CacheKeyType], ABC):
         return self._build_key(key_name, ns)
 
     def _get_ttl(self, ttl):
-        return ttl if ttl is not SENTINEL else self.ttl
+        if ttl is SENTINEL or ttl is None:
+            return self.ttl
+        return ttl
 
     def get_connection(self):
         return _Conn(self)

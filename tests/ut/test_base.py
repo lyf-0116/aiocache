@@ -209,19 +209,24 @@ class TestBaseCache:
 
     @pytest.mark.parametrize(
         "namespace, expected",
-        ([None, "None" + ensure_key(Keys.KEY)], ["", ensure_key(Keys.KEY)], ["my_ns", "my_ns" + ensure_key(Keys.KEY)]),  # noqa: B950
+        ([None, ensure_key(Keys.KEY)], ["", ensure_key(Keys.KEY)], ["my_ns", "5:my_ns" + ensure_key(Keys.KEY)]),  # noqa: B950
     )
     def test_str_build_key(self, set_test_namespace, namespace, expected):
-        # TODO: Runtime check for namespace=None: Raise ValueError or replace with ""?
         cache = AbstractBaseCache(namespace=namespace)
         assert cache._str_build_key(Keys.KEY) == expected
 
     @pytest.mark.parametrize(
         "namespace, expected",
-        ([None, "test" + ensure_key(Keys.KEY)], ["", ensure_key(Keys.KEY)], ["my_ns", "my_ns" + ensure_key(Keys.KEY)]),  # noqa: B950
+        ([None, "4:test" + ensure_key(Keys.KEY)], ["", ensure_key(Keys.KEY)], ["my_ns", "5:my_ns" + ensure_key(Keys.KEY)]),  # noqa: B950
     )
     def test_build_key(self, set_test_namespace, base_cache, namespace, expected):
         assert base_cache.build_key(Keys.KEY, namespace) == expected
+
+    def test_build_key_namespace_boundary(self, base_cache):
+        # "acct1" + "23" and "acct12" + "3" must not collapse into the same key
+        assert base_cache.build_key("23", "acct1") == "5:acct123"
+        assert base_cache.build_key("3", "acct12") == "6:acct123"
+        assert base_cache.build_key("23", "acct1") != base_cache.build_key("3", "acct12")
 
     def test_alt_build_key(self):
         cache = ConcreteBaseCache(key_builder=lambda key, namespace: "x")
@@ -344,7 +349,7 @@ class TestBaseCache:
         with patch.object(base_cache, "_add", autospec=True) as m:
             await base_cache.add(Keys.KEY, "value", ttl=None)
 
-            m.assert_called_once_with(Keys.KEY, "value", _conn=None, ttl=None)
+            m.assert_called_once_with(Keys.KEY, "value", _conn=None, ttl=10)
 
     async def test_set_ttl_cache_default(self, base_cache):
         with patch.object(base_cache, "_set", autospec=True) as m:
@@ -378,7 +383,7 @@ class TestBaseCache:
             await base_cache.set(Keys.KEY, "value", ttl=None)
 
             m.assert_called_once_with(
-                Keys.KEY, "value", _cas_token=None, _conn=None, ttl=None
+                Keys.KEY, "value", _cas_token=None, _conn=None, ttl=10
             )
 
     async def test_multi_set_ttl_cache_default(self, base_cache):
@@ -413,7 +418,7 @@ class TestBaseCache:
             await base_cache.multi_set([[Keys.KEY, "value"], [Keys.KEY_1, "value1"]], ttl=None)
 
             m.assert_called_once_with(
-                [(Keys.KEY, "value"), (Keys.KEY_1, "value1")], _conn=None, ttl=None
+                [(Keys.KEY, "value"), (Keys.KEY_1, "value1")], _conn=None, ttl=10
             )
 
 

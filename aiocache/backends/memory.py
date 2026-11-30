@@ -67,7 +67,7 @@ class SimpleMemoryCache(BaseCache[str]):
             return 0
 
         if key in self._handlers:
-            self._handlers[key].cancel()
+            self._handlers.pop(key).cancel()
 
         self._cache[key] = value
         self._cache.move_to_end(key)
@@ -125,8 +125,9 @@ class SimpleMemoryCache(BaseCache[str]):
 
     async def _clear(self, namespace=None, _conn=None):
         if namespace:
+            prefix = self._build_key("", namespace)
             for key in list(self._cache):
-                if key.startswith(namespace):
+                if key.startswith(prefix):
                     self.__delete(key)
         else:
             self._cache = OrderedDict()

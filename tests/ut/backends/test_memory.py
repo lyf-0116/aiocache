@@ -51,6 +51,19 @@ class TestSimpleMemoryCache:
         assert Keys.KEY in memory._handlers
         assert isinstance(memory._handlers[Keys.KEY], asyncio.Handle)
 
+    async def test_set_none_ttl_uses_cache_default(self):
+        cache = SimpleMemoryCache(ttl=100)
+        await cache.set(Keys.KEY, "value", ttl=None)
+        assert Keys.KEY in cache._handlers
+
+    async def test_set_overwrite_rearms_ttl(self):
+        cache = SimpleMemoryCache(ttl=0.05)
+        await cache.set(Keys.KEY, "value")
+        await cache.set(Keys.KEY, "new_value", ttl=None)
+        assert Keys.KEY in cache._handlers
+        await asyncio.sleep(0.1)
+        assert await cache.get(Keys.KEY) is None
+
     async def test_set_cas_token(self, memory):
         memory._cache.get.return_value = "old_value"
         assert await memory._set(Keys.KEY, "value", _cas_token="old_value") == 1
@@ -152,11 +165,21 @@ class TestSimpleMemoryCache:
         memory._cache.pop.assert_called_with(Keys.KEY, None)
 
     async def test_clear_namespace(self, memory):
-        memory._cache.__iter__.return_value = iter(["nma", "nmb", "no"])
+        memory._cache.__iter__.return_value = iter(["2:nma", "2:nmb", "3:nmca", "2:no"])
         await memory._clear("nm")
         assert memory._cache.pop.call_count == 2
-        memory._cache.pop.assert_any_call("nma", None)
-        memory._cache.pop.assert_any_call("nmb", None)
+        memory._cache.pop.assert_any_call("2:nma", None)
+        memory._cache.pop.assert_any_call("2:nmb", None)
+
+    async def test_clear_namespace_respects_boundary(self):
+        cache = SimpleMemoryCache()
+        await cache.set("23", "a", namespace="acct1")
+        await cache.set("3", "b", namespace="acct12")
+
+        await cache.clear(namespace="acct1")
+
+        assert await cache.get("23", namespace="acct1") is None
+        assert await cache.get("3", namespace="acct12") == "b"
 
     async def test_clear_no_namespace(self, memory):
         memory._handlers = "asdad"

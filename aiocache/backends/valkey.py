@@ -148,7 +148,7 @@ class ValkeyCache(BaseCache[str]):
         if not namespace:
             return await self.client.flushdb()
 
-        _, keys = await self.client.scan(b"0", "{}:*".format(namespace))
+        _, keys = await self.client.scan(b"0", f"{self._build_key('', namespace)}*")
         if keys:
             return bool(await self.client.delete(keys))
 
