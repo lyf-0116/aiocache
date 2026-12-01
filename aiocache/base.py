@@ -1,5 +1,6 @@
 import asyncio
 import functools
+import inspect
 import logging
 import os
 import time
@@ -175,7 +176,12 @@ class BaseCache(Generic[CacheKeyType], ABC):
         dumps = dumps_fn or self.serializer.dumps
         ns_key = self.build_key(key, namespace)
 
-        await self._add(ns_key, dumps(value), ttl=self._get_ttl(ttl), _conn=_conn)
+        await self._add(
+            ns_key,
+            self._call_with_key(dumps, value, ns_key),
+            ttl=self._get_ttl(ttl),
+            _conn=_conn,
+        )
 
         logger.debug("ADD %s %s (%.4f)s", ns_key, True, time.monotonic() - start)
         return True
@@ -205,7 +211,11 @@ class BaseCache(Generic[CacheKeyType], ABC):
         loads = loads_fn or self.serializer.loads
         ns_key = self.build_key(key, namespace)
 
-        value = loads(await self._get(ns_key, encoding=self.serializer.encoding, _conn=_conn))
+        value = self._call_with_key(
+            loads,
+            await self._get(ns_key, encoding=self.serializer.encoding, _conn=_conn),
+            ns_key,
+        )
 
         logger.debug("GET %s %s (%.4f)s", ns_key, value is not None, time.monotonic() - start)
         return value if value is not None else default
@@ -238,11 +248,9 @@ class BaseCache(Generic[CacheKeyType], ABC):
         loads = loads_fn or self.serializer.loads
 
         ns_keys = [self.build_key(key, namespace) for key in keys]
+        raw_values = await self._multi_get(ns_keys, encoding=self.serializer.encoding, _conn=_conn)
         values = [
-            loads(value)
-            for value in await self._multi_get(
-                ns_keys, encoding=self.serializer.encoding, _conn=_conn
-            )
+            self._call_with_key(loads, value, ns_key) for value, ns_key in zip(raw_values, ns_keys)
         ]
 
         logger.debug(
@@ -284,7 +292,11 @@ class BaseCache(Generic[CacheKeyType], ABC):
         ns_key = self.build_key(key, namespace)
 
         res = await self._set(
-            ns_key, dumps(value), ttl=self._get_ttl(ttl), _cas_token=_cas_token, _conn=_conn
+            ns_key,
+            self._call_with_key(dumps, value, ns_key),
+            ttl=self._get_ttl(ttl),
+            _cas_token=_cas_token,
+            _conn=_conn,
         )
 
         logger.debug("SET %s %d (%.4f)s", ns_key, True, time.monotonic() - start)
@@ -318,7 +330,8 @@ class BaseCache(Generic[CacheKeyType], ABC):
 
         tmp_pairs = []
         for key, value in pairs:
-            tmp_pairs.append((self.build_key(key, namespace), dumps(value)))
+            ns_key = self.build_key(key, namespace)
+            tmp_pairs.append((ns_key, self._call_with_key(dumps, value, ns_key)))
 
         await self._multi_set(tmp_pairs, ttl=self._get_ttl(ttl), _conn=_conn)
 
@@ -524,6 +537,39 @@ class BaseCache(Generic[CacheKeyType], ABC):
 
     def _get_ttl(self, ttl):
         return ttl if ttl is not SENTINEL else self.ttl
+
+    @staticmethod
+    def _call_with_key(func, value, key):
+        """
+        Call a serializer function with the cache key when it supports it.
+
+        Custom serializers written before key-bound serialization only accept the
+        value argument. Keep those working while allowing serializers to bind the
+        serialized payload to the key it will be stored under.
+        """
+        try:
+            parameters = inspect.signature(func).parameters
+        except (TypeError, ValueError):
+            return func(value)
+
+        for parameter in parameters.values():
+            if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+                return func(value, key=key)
+
+        key_parameter = next(
+            (
+                parameters[name]
+                for name in ("key", "cache_key", "ns_key", "key_name")
+                if name in parameters
+            ),
+            None,
+        )
+        if key_parameter is None:
+            return func(value)
+        key_name = key_parameter.name
+        if key_parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+            return func(value, key)
+        return func(value, **{key_name: key})
 
     def get_connection(self):
         return _Conn(self)

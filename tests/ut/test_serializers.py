@@ -4,6 +4,7 @@ from unittest import mock
 
 import pytest
 
+from aiocache import SimpleMemoryCache
 from aiocache.serializers import (
     BaseSerializer,
     JsonSerializer,
@@ -89,6 +90,66 @@ class TestPickleSerializer:
     def test_dumps_and_loads(self, serializer):
         obj = Dummy(1, 2)
         assert serializer.loads(serializer.dumps(obj)) == obj
+
+
+class TestSignedPickleSerializer:
+    KEY = b"test-signing-key"
+
+    @pytest.fixture
+    def serializer(self):
+        return PickleSerializer(secret_key=self.KEY, protocol=4)
+
+    def test_dumps_adds_header(self, serializer):
+        value = {"a": 1}
+        dumped = serializer.dumps(value, key="ns:key")
+
+        assert dumped.startswith(PickleSerializer.MAGIC)
+        assert PickleSerializer.SERIALIZER_ID in dumped
+        assert b"ns:key" in dumped
+        assert serializer.loads(dumped, key="ns:key") == value
+
+    def test_loads_rejects_wrong_key(self, serializer):
+        dumped = serializer.dumps("value", key="ns:key")
+
+        assert serializer.loads(dumped, key="ns:other") is None
+        assert serializer.loads(dumped) is None
+
+    def test_loads_rejects_wrong_secret(self, serializer):
+        dumped = serializer.dumps("value", key="ns:key")
+        other = PickleSerializer(secret_key=b"other-key")
+
+        assert other.loads(dumped, key="ns:key") is None
+
+    def test_loads_rejects_tampered_payload(self, serializer):
+        dumped = bytearray(serializer.dumps("value", key="ns:key"))
+        dumped[-1] ^= 1
+
+        assert serializer.loads(bytes(dumped), key="ns:key") is None
+
+    def test_loads_rejects_wrong_serializer_id(self, serializer):
+        dumped = bytearray(serializer.dumps("value", key="ns:key"))
+        dumped[len(PickleSerializer.MAGIC) + 2] = ord("X")
+
+        assert serializer.loads(bytes(dumped), key="ns:key") is None
+
+    def test_legacy_value_is_a_miss_and_is_not_unpickled(self, serializer):
+        legacy = pickle.dumps("value", protocol=4)
+
+        with mock.patch("aiocache.serializers.serializers.pickle.loads") as loads:
+            assert serializer.loads(legacy, key="ns:key") is None
+            loads.assert_not_called()
+
+    def test_invalid_payload_does_not_raise(self, serializer):
+        assert serializer.loads(b"not a pickle", key="ns:key") is None
+
+    async def test_multi_get_isolates_invalid_values(self, serializer):
+        cache = SimpleMemoryCache(serializer=serializer)
+        await cache.multi_set([("a", "value-a"), ("b", "value-b")])
+
+        raw_a = await cache._get(cache.build_key("a"), encoding=serializer.encoding)
+        await cache._set(cache.build_key("b"), raw_a)
+
+        assert await cache.multi_get(["a", "b"]) == ["value-a", None]
 
 
 class TestJsonSerializer:

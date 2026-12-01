@@ -8,6 +8,7 @@ Serializers can be attached to backends in order to serialize/deserialize data s
 To use a specific serializer::
 
     >>> from aiocache import SimpleMemoryCache
+    >>> from aiocache import SimpleMemoryCache
     >>> from aiocache.serializers import PickleSerializer
     cache = SimpleMemoryCache(serializer=PickleSerializer())
 
@@ -37,6 +38,19 @@ PickleSerializer
 
 .. autoclass:: aiocache.serializers.PickleSerializer
   :members:
+
+``PickleSerializer`` can authenticate cached values with a configured signing key::
+
+    >>> from aiocache.serializers import PickleSerializer
+    cache = SimpleMemoryCache(
+        serializer=PickleSerializer(secret_key="replace-with-your-secret")
+    )
+
+The key can also be supplied through the ``AIOCACHE_PICKLE_SECRET_KEY`` environment
+variable. Signed values are bound to the cache key they were written with. Values with
+an unknown format, a different key, or an invalid MAC are treated as cache misses and
+are never passed to ``pickle.loads``. Unsigned values written by older releases are
+left in place and expire according to their remaining TTL.
 
 ..  _jsonserializer:
 
